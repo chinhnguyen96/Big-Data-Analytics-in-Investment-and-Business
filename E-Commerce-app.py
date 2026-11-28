@@ -1,107 +1,15 @@
-# 1. Import libraries
-import streamlit as st
+from pathlib import Path
+import os
+import math
 import pandas as pd
 import plotly.express as px
-import os
-from pathlib import Path
+import streamlit as st
 
-from data_pipeline import run_pipeline, RAW, PROCESSED
-
-# 2. Page configuration
-st.set_page_config(
-    page_title="Olist E-Commerce Analytics",
-    page_icon="📊",
-    layout="wide"
-)
-
-
-
-# ==========================================================
-# DATA CONFIGURATION
-# ==========================================================
-
+st.set_page_config(page_title='Olist | Phân tích thương mại điện tử', page_icon='📊', layout='wide')
 ROOT = Path(__file__).resolve().parent
-
-DATA = Path(
-    os.getenv("OLIST_DATA_DIR", str(PROCESSED))
-).expanduser().resolve()
-
-DATA.mkdir(parents=True, exist_ok=True)
-
-# Required columns
-ORDER_COLS = [
-    "order_id",
-    "customer_unique_id",
-    "customer_state",
-    "order_purchase_timestamp",
-    "order_status",
-    "order_revenue",
-    "delivery_days",
-    "is_late",
-    "review_score"
-]
-
-ITEM_COLS = [
-    "order_id",
-    "order_item_id",
-    "product_category_name_english",
-    "price"
-]
-
-# ==========================================================
-# AUTOMATIC DATA PIPELINE
-# ==========================================================
-
-required_tables = [
-    "fact_orders",
-    "fact_order_items"
-]
-
-missing_tables = [
-    name for name in required_tables
-    if not (DATA / f"{name}.parquet").exists()
-    and not (DATA / f"{name}.csv").exists()
-]
-
-if missing_tables:
-
-    st.info("Initializing Olist PySpark Data Pipeline...")
-
-    try:
-        with st.spinner(
-            "Processing Olist dataset using PySpark..."
-        ):
-
-            run_pipeline(
-                force=False,
-                raw_dir=RAW,
-                output_dir=DATA
-            )
-
-        # Validate pipeline outputs
-        remaining_tables = [
-            name for name in required_tables
-            if not (DATA / f"{name}.parquet").exists()
-            and not (DATA / f"{name}.csv").exists()
-        ]
-
-        if remaining_tables:
-            raise FileNotFoundError(
-                f"Missing output tables: {remaining_tables}"
-            )
-
-        st.success(
-            "Data pipeline completed successfully!"
-        )
-
-    except Exception as e:
-
-        st.error(f"Data Pipeline Error: {e}")
-
-        st.write("Raw directory:", str(RAW))
-        st.write("Output directory:", str(DATA))
-
-        st.stop()
+DATA = Path(os.getenv('OLIST_DATA_DIR', str(ROOT / 'data' / 'processed')))
+ORDER_COLS = ['order_id','customer_unique_id','customer_state','order_purchase_timestamp','order_status','order_revenue','delivery_days','is_late','review_score']
+ITEM_COLS = ['order_id','order_item_id','product_category_name_english','price']
 
 @st.cache_data
 def load_data(path):
@@ -109,57 +17,59 @@ def load_data(path):
         p = Path(path) / (name + '.parquet')
         c = Path(path) / (name + '.csv')
         df = pd.read_parquet(p) if p.exists() else pd.read_csv(c) if c.exists() else None
-        if df is None: raise FileNotFoundError(f'Missing {p} or {c}')
+        if df is None: raise FileNotFoundError(f'Không tìm thấy {p} hoặc {c}')
         missing = set(cols) - set(df.columns)
-        if missing: raise ValueError(f'{name}: missing columns {sorted(missing)}')
+        if missing: raise ValueError(f'{name}: thiếu các cột {sorted(missing)}')
         return df[cols].copy()
     o, i = read('fact_orders', ORDER_COLS), read('fact_order_items', ITEM_COLS)
-    if o.order_id.isna().any() or o.order_id.duplicated().any(): raise ValueError('fact_orders must have one non-null order_id per row')
-    if i[['order_id','order_item_id']].isna().any().any() or i.duplicated(['order_id','order_item_id']).any(): raise ValueError('Duplicate or missing item keys')
+    if o.order_id.isna().any() or o.order_id.duplicated().any(): raise ValueError('fact_orders phải có mã đơn hàng duy nhất và không rỗng')
+    if i[['order_id','order_item_id']].isna().any().any() or i.duplicated(['order_id','order_item_id']).any(): raise ValueError('Khóa chi tiết đơn hàng bị trùng hoặc thiếu')
     o['order_purchase_timestamp'] = pd.to_datetime(o.order_purchase_timestamp, errors='coerce')
     for c in ['order_revenue','delivery_days','is_late','review_score']: o[c] = pd.to_numeric(o[c], errors='coerce')
     i['price'] = pd.to_numeric(i.price, errors='coerce')
-    o['customer_state'] = o.customer_state.fillna('Unknown')
-    i['product_category_name_english'] = i.product_category_name_english.fillna('Unknown')
+    o['customer_state'] = o.customer_state.fillna('Không xác định')
+    i['product_category_name_english'] = i.product_category_name_english.fillna('Không xác định')
     o = o.loc[o.order_status.eq('delivered') & o.order_purchase_timestamp.notna()].copy()
-    if o.empty: raise ValueError('No delivered orders with valid purchase dates')
-    if o.order_revenue.isna().any() or i.loc[i.order_id.isin(o.order_id),'price'].isna().any(): raise ValueError('Missing revenue or item price in delivered orders')
-    if not o.is_late.dropna().isin([0,1]).all(): raise ValueError('is_late must be 0, 1 or null')
+    if o.empty: raise ValueError('Không có đơn đã giao với ngày mua hợp lệ')
+    if o.order_revenue.isna().any() or i.loc[i.order_id.isin(o.order_id),'price'].isna().any(): raise ValueError('Thiếu doanh thu hoặc giá sản phẩm trong đơn đã giao')
+    if not o.is_late.dropna().isin([0,1]).all(): raise ValueError('is_late phải là 0, 1 hoặc giá trị rỗng')
     return o, i
 
 def money(x): return f'R$ {x:,.2f}'
-def pct(x): return 'N/A' if pd.isna(x) else f'{100*x:.2f}%'
-def avg(x): return 'N/A' if pd.isna(x) else f'{x:.2f}'
+def pct(x): return 'Không có dữ liệu' if pd.isna(x) else f'{100*x:.2f}%'
+def avg(x): return 'Không có dữ liệu' if pd.isna(x) else f'{x:.2f}'
+LABELS = {'month': 'Tháng', 'revenue': 'Doanh thu (BRL)', 'orders': 'Số đơn hàng', 'customers': 'Số khách hàng', 'aov': 'Giá trị đơn trung bình (BRL)', 'customer_state': 'Bang', 'order_revenue': 'Doanh thu (BRL)', 'product_category_name_english': 'Nhóm sản phẩm', 'rank': 'Thứ hạng', 'cumulative_share': 'Tỷ trọng lũy kế', 'share': 'Tỷ trọng', 'items': 'Số sản phẩm', 'type': 'Loại khách hàng', 'segment': 'Phân khúc', 'avg_recency': 'Số ngày từ lần mua cuối (TB)', 'avg_frequency': 'Tần suất mua trung bình', 'delivery_status': 'Tình trạng giao hàng', 'avg_review': 'Điểm đánh giá trung bình', 'reviewed_orders': 'Số đơn có đánh giá', 'is_late': 'Tỷ lệ giao trễ', 'customer_unique_id': 'Mã khách hàng', 'last_purchase': 'Lần mua cuối', 'recency': 'Số ngày từ lần mua cuối', 'frequency': 'Tần suất mua', 'monetary': 'Tổng chi tiêu (BRL)'}
+
 def chart(fig):
     fig.update_layout(template='plotly_white', margin=dict(l=15,r=15,t=45,b=15), legend_title_text='')
     st.plotly_chart(fig, use_container_width=True)
 def download(df, name):
-    st.download_button('Download '+name, df.to_csv(index=False).encode('utf-8'), name+'.csv', 'text/csv', key=name)
+    st.download_button('Tải xuống '+{'monthly_sales':'doanh thu tháng','category_performance':'hiệu quả sản phẩm','customer_metrics':'chỉ số khách hàng','rfm_segments':'phân khúc RFM','delivery_performance':'hiệu quả giao hàng'}.get(name,name), df.rename(columns=LABELS).to_csv(index=False).encode('utf-8-sig'), name+'.csv', 'text/csv', key=name)
 def customer_table(df):
     return df.dropna(subset=['customer_unique_id']).groupby('customer_unique_id').agg(orders=('order_id','nunique'), revenue=('order_revenue','sum'), last_purchase=('order_purchase_timestamp','max')).reset_index()
 
-st.title('Olist E-Commerce Analytics')
-st.caption('Brazilian e-commerce | Delivered orders | BRL | PySpark processed data')
+st.title('Phân tích thương mại điện tử Olist')
+st.caption('Thương mại điện tử Brazil | Đơn hàng đã giao | BRL | Dữ liệu xử lý bằng PySpark')
 try: orders, items = load_data(str(DATA))
 except Exception as e:
-    st.error(str(e)); st.info(f'Expected input directory: {DATA}'); st.stop()
+    st.error(str(e)); st.info(f'Thư mục dữ liệu yêu cầu: {DATA}'); st.stop()
 
 with st.sidebar:
-    st.header('Navigation')
-    page = st.radio('Select analysis', ['Executive Overview','Sales & Product','Customer Analytics','RFM Segmentation','Delivery & Satisfaction'])
-    st.header('Global filters')
+    st.header('Điều hướng')
+    page = st.radio('Chọn nội dung phân tích', ['Tổng quan kinh doanh','Doanh thu và sản phẩm','Phân tích khách hàng','Phân khúc khách hàng RFM','Giao hàng và mức độ hài lòng'])
+    st.header('Bộ lọc chung')
     start, end = orders.order_purchase_timestamp.min().date(), orders.order_purchase_timestamp.max().date()
-    dates = st.date_input('Purchase date range', (start,end), min_value=start,max_value=end)
+    dates = st.date_input('Khoảng thời gian mua hàng', (start,end), min_value=start,max_value=end)
     states = sorted(orders.customer_state.unique())
-    selected = st.multiselect('Customer state', states, default=states)
-    if st.button('Reload processed data'):
+    selected = st.multiselect('Bang của khách hàng', states, default=states)
+    if st.button('Tải lại dữ liệu'):
         st.cache_data.clear(); st.rerun()
-if len(dates)!=2: st.info('Select both dates.'); st.stop()
+if len(dates)!=2: st.info('Vui lòng chọn đủ hai ngày.'); st.stop()
 a,b = map(pd.Timestamp,dates)
 df = orders.loc[orders.order_purchase_timestamp.ge(a) & orders.order_purchase_timestamp.lt(b+pd.Timedelta(days=1)) & orders.customer_state.isin(selected)].copy()
-if df.empty: st.warning('No orders match the filters.'); st.stop()
+if df.empty: st.warning('Không có đơn hàng phù hợp với bộ lọc.'); st.stop()
 lines = items.merge(df[['order_id','customer_state']], on='order_id', how='inner', validate='many_to_one')
-if abs(lines.price.sum()-df.order_revenue.sum()) > max(0.01, len(df)*0.005): st.warning('Item revenue and order revenue do not reconcile. Check the PySpark output.')
+if abs(lines.price.sum()-df.order_revenue.sum()) > max(0.01, len(df)*0.005): st.warning('Doanh thu chi tiết và tổng đơn hàng không khớp. Hãy kiểm tra kết quả PySpark.')
 df['month'] = df.order_purchase_timestamp.dt.to_period('M').astype(str)
 monthly = df.groupby('month',as_index=False).agg(revenue=('order_revenue','sum'),orders=('order_id','nunique'))
 monthly['aov'] = monthly.revenue/monthly.orders
@@ -167,91 +77,92 @@ customers = customer_table(df)
 repeat = customers.orders.ge(2).mean()
 revenue = df.order_revenue.sum()
 
-if page == 'Executive Overview':
-    st.header('Executive Overview')
-    for c,(label,value) in zip(st.columns(5), [('Revenue',money(revenue)),('Orders',f'{len(df):,}'),('Customers',f'{len(customers):,}'),('AOV',money(revenue/len(df))),('Repeat rate',pct(repeat))]): c.metric(label,value)
-    chart(px.line(monthly,x='month',y='revenue',markers=True,title='Monthly revenue'))
+if page == 'Tổng quan kinh doanh':
+    st.header('Tổng quan kinh doanh')
+    for c,(label,value) in zip(st.columns(5), [('Doanh thu',money(revenue)),('Đơn hàng',f'{len(df):,}'),('Khách hàng',f'{len(customers):,}'),('Giá trị đơn trung bình',money(revenue/len(df))),('Tỷ lệ mua lại',pct(repeat))]): c.metric(label,value)
+    chart(px.line(monthly,x='month',y='revenue',markers=True,labels=LABELS,title='Doanh thu theo tháng'))
     l,r=st.columns(2)
-    with l: chart(px.bar(monthly,x='month',y='orders',title='Monthly orders'))
+    with l: chart(px.bar(monthly,x='month',y='orders',labels=LABELS,title='Số đơn hàng theo tháng'))
     with r:
         region=df.groupby('customer_state',as_index=False).order_revenue.sum().nlargest(10,'order_revenue')
-        chart(px.bar(region.sort_values('order_revenue'),x='order_revenue',y='customer_state',orientation='h',title='Top states by revenue'))
+        chart(px.bar(region.sort_values('order_revenue'),x='order_revenue',y='customer_state',orientation='h',labels=LABELS,title='Các bang có doanh thu cao nhất'))
     peak=monthly.loc[monthly.revenue.idxmax()]
-    st.subheader('Business insight')
-    st.write(f"The highest observed monthly revenue is {money(peak.revenue)} in {peak.month}. Compare complete months before planning inventory or campaigns.")
+    st.subheader('Nhận xét kinh doanh')
+    st.write(f"Doanh thu tháng cao nhất là {money(peak.revenue)} vào {peak.month}. Nên so sánh các tháng đầy đủ trước khi lập kế hoạch tồn kho hoặc chiến dịch.")
     download(monthly,'monthly_sales')
 
-elif page == 'Sales & Product':
-    st.header('Sales & Product Performance')
-    top_n=st.slider('Top categories',5,30,10)
+elif page == 'Doanh thu và sản phẩm':
+    st.header('Hiệu quả doanh thu và sản phẩm')
+    top_n=st.slider('Số nhóm sản phẩm hàng đầu',5,30,10)
     cats=lines.groupby('product_category_name_english',as_index=False).agg(revenue=('price','sum'),items=('order_item_id','count'),orders=('order_id','nunique')).sort_values('revenue',ascending=False)
     cats['share']=cats.revenue/cats.revenue.sum() if cats.revenue.sum() else 0
     cats['cumulative_share']=cats.share.cumsum()
+    cats['product_category_name_english'] = cats['product_category_name_english'].replace({'health_beauty': 'Sức khỏe và làm đẹp', 'bed_bath_table': 'Chăn ga, phòng tắm và bàn ăn', 'sports_leisure': 'Thể thao và giải trí', 'furniture_decor': 'Nội thất và trang trí', 'computers_accessories': 'Máy tính và phụ kiện', 'housewares': 'Đồ gia dụng', 'watches_gifts': 'Đồng hồ và quà tặng', 'telephony': 'Điện thoại', 'garden_tools': 'Dụng cụ làm vườn', 'auto': 'Ô tô', 'toys': 'Đồ chơi', 'cool_stuff': 'Đồ dùng độc đáo', 'perfumery': 'Nước hoa', 'baby': 'Đồ trẻ em', 'electronics': 'Điện tử', 'stationery': 'Văn phòng phẩm', 'fashion_bags_accessories': 'Túi và phụ kiện thời trang', 'pet_shop': 'Đồ thú cưng', 'office_furniture': 'Nội thất văn phòng', 'consoles_games': 'Máy chơi game và trò chơi', 'luggage_accessories': 'Hành lý và phụ kiện', 'home_appliances': 'Thiết bị gia đình', 'musical_instruments': 'Nhạc cụ', 'small_appliances': 'Thiết bị gia dụng nhỏ', 'food': 'Thực phẩm', 'books_general_interest': 'Sách phổ thông', 'construction_tools_construction': 'Dụng cụ xây dựng', 'home_construction': 'Xây dựng nhà ở', 'audio': 'Âm thanh', 'market_place': 'Hàng hóa tổng hợp', 'drinks': 'Đồ uống', 'fashion_shoes': 'Giày thời trang', 'fashion_male_clothing': 'Thời trang nam', 'fashion_female_clothing': 'Thời trang nữ', 'furniture_living_room': 'Nội thất phòng khách', 'furniture_bedroom': 'Nội thất phòng ngủ', 'air_conditioning': 'Điều hòa không khí', 'computers': 'Máy tính', 'tablets_printing_image': 'Máy tính bảng và thiết bị in', 'fixed_telephony': 'Điện thoại cố định', 'books_technical': 'Sách kỹ thuật', 'books_imported': 'Sách nhập khẩu', 'food_drink': 'Thực phẩm và đồ uống', 'industry_commerce_and_business': 'Công nghiệp và thương mại', 'agro_industry_and_commerce': 'Nông nghiệp và thương mại', 'art': 'Nghệ thuật', 'art_and_craftmanship': 'Nghệ thuật và thủ công', 'flowers': 'Hoa', 'christmas_supplies': 'Đồ Giáng sinh', 'party_supplies': 'Đồ tiệc', 'diapers_and_hygiene': 'Tã và vệ sinh', 'security_and_services': 'An ninh và dịch vụ', 'construction_tools_lights': 'Đèn xây dựng', 'construction_tools_safety': 'Thiết bị an toàn xây dựng', 'construction_tools_garden': 'Dụng cụ vườn xây dựng', 'construction_tools_tools': 'Dụng cụ thi công', 'costruction_tools_tools': 'Dụng cụ thi công', 'costruction_tools_garden': 'Dụng cụ vườn xây dựng', 'home_comfort': 'Tiện nghi gia đình', 'home_confort': 'Tiện nghi gia đình', 'home_comfort_2': 'Tiện nghi gia đình (2)', 'home_confort_2': 'Tiện nghi gia đình (2)', 'kitchen_dining_laundry_garden_furniture': 'Nội thất bếp, ăn uống, giặt và vườn', 'furniture_mattress_and_upholstery': 'Đệm và nội thất bọc', 'small_appliances_home_oven_and_coffee': 'Lò và máy pha cà phê', 'home_appliances_2': 'Thiết bị gia đình (2)', 'fashion_underwear_beach': 'Đồ lót và đồ biển', 'fashion_sport': 'Thời trang thể thao', 'fashion_childrens_clothes': 'Thời trang trẻ em', 'fashion_childrens_clothing': 'Thời trang trẻ em', 'fashion_hats': 'Mũ thời trang', 'cds_dvds_musicals': 'CD, DVD và âm nhạc', 'dvds_blu_ray': 'DVD và Blu-ray', 'music': 'Âm nhạc', 'cine_photo': 'Điện ảnh và nhiếp ảnh', 'la_cuisine': 'Đồ nhà bếp', 'signaling_and_security': 'Tín hiệu và an ninh', 'portable_kitchen_food_preparers': 'Thiết bị chế biến thực phẩm di động', 'pc_gamer': 'Máy tính chơi game', 'insurance_and_services': 'Bảo hiểm và dịch vụ'})
     top=cats.head(top_n)
-    chart(px.bar(top.sort_values('revenue'),x='revenue',y='product_category_name_english',orientation='h',title='Top categories by revenue'))
+    chart(px.bar(top.sort_values('revenue'),x='revenue',y='product_category_name_english',orientation='h',labels=LABELS,title='Nhóm sản phẩm có doanh thu cao nhất'))
     l,r=st.columns(2)
-    with l: chart(px.line(monthly,x='month',y='aov',markers=True,title='Average order value'))
-    with r: chart(px.line(cats.reset_index(drop=True).assign(rank=range(1,len(cats)+1)),x='rank',y='cumulative_share',title='Revenue concentration (Pareto)'))
-    st.dataframe(cats,use_container_width=True,hide_index=True)
-    if not cats.empty: st.write(f"The leading category is {cats.iloc[0].product_category_name_english}, contributing {pct(cats.iloc[0].share)} of item revenue. Review concentration and inventory priorities.")
+    with l: chart(px.line(monthly,x='month',y='aov',markers=True,labels=LABELS,title='Giá trị đơn hàng trung bình'))
+    with r: chart(px.line(cats.reset_index(drop=True).assign(rank=range(1,len(cats)+1)),x='rank',y='cumulative_share',labels=LABELS,title='Mức độ tập trung doanh thu (Pareto)'))
+    st.dataframe(cats.rename(columns=LABELS),use_container_width=True,hide_index=True)
+    if not cats.empty: st.write(f"Nhóm sản phẩm dẫn đầu là {cats.iloc[0].product_category_name_english}, đóng góp {pct(cats.iloc[0].share)} doanh thu. Cần xem xét mức độ tập trung và ưu tiên tồn kho.")
     download(cats,'category_performance')
 
-elif page == 'Customer Analytics':
-    st.header('Customer Analytics')
-    for c,(label,value) in zip(st.columns(3), [('Unique customers',f'{len(customers):,}'),('Repeat customers',f'{customers.orders.ge(2).sum():,}'),('Repeat purchase rate',pct(repeat))]): c.metric(label,value)
-    if customers.empty: st.warning('No valid customer identifiers.'); st.stop()
-    customers['type']=customers.orders.ge(2).map({True:'Repeat',False:'One-time'})
+elif page == 'Phân tích khách hàng':
+    st.header('Phân tích khách hàng')
+    for c,(label,value) in zip(st.columns(3), [('Khách hàng duy nhất',f'{len(customers):,}'),('Khách hàng mua lại',f'{customers.orders.ge(2).sum():,}'),('Tỷ lệ mua lại',pct(repeat))]): c.metric(label,value)
+    if customers.empty: st.warning('Không có mã khách hàng hợp lệ.'); st.stop()
+    customers['type']=customers.orders.ge(2).map({True:'Mua lại',False:'Mua một lần'})
     summary=customers.groupby('type',as_index=False).agg(customers=('customer_unique_id','count'),revenue=('revenue','sum'))
     l,r=st.columns(2)
-    with l: chart(px.pie(summary,names='type',values='customers',title='Customer composition',hole=.45))
-    with r: chart(px.bar(summary,x='type',y='revenue',title='Revenue by customer type'))
+    with l: chart(px.pie(summary,names='type',values='customers',labels=LABELS,title='Cơ cấu khách hàng',hole=.45))
+    with r: chart(px.bar(summary,x='type',y='revenue',labels=LABELS,title='Doanh thu theo loại khách hàng'))
     frequency=customers.groupby('orders').size().reset_index(name='customers')
-    chart(px.bar(frequency,x='orders',y='customers',title='Purchase frequency distribution'))
-    st.write('Repeat rate is measured within the selected period and states, not lifetime retention. Consider targeted second-purchase campaigns and validate their effectiveness.')
+    chart(px.bar(frequency,x='orders',y='customers',labels=LABELS,title='Phân bố tần suất mua hàng'))
+    st.write('Tỷ lệ mua lại được tính trong thời gian và khu vực đã chọn, không phải tỷ lệ giữ chân trọn đời. Nên thử nghiệm chiến dịch khuyến khích mua lần hai và đánh giá hiệu quả.')
     download(customers,'customer_metrics')
 
-elif page == 'RFM Segmentation':
-    st.header('RFM Segmentation')
-    st.caption('Fixed historical snapshot: all delivered orders in the dataset. Date filter does not apply to RFM; state filter uses each customer’s latest observed state.')
+elif page == 'Phân khúc khách hàng RFM':
+    st.header('Phân khúc khách hàng RFM')
+    st.caption('RFM sử dụng toàn bộ đơn hàng đã giao trong dữ liệu lịch sử. Bộ lọc thời gian không áp dụng; bộ lọc bang dựa trên bang ghi nhận gần nhất của khách hàng.')
     rfm=customer_table(orders)
-    if rfm.empty: st.warning('No valid customer identifiers.'); st.stop()
+    if rfm.empty: st.warning('Không có mã khách hàng hợp lệ.'); st.stop()
     ref=orders.order_purchase_timestamp.max().normalize()+pd.Timedelta(days=1)
     rfm['recency']=(ref-rfm.last_purchase.dt.normalize()).dt.days
     rfm=rfm.rename(columns={'orders':'frequency','revenue':'monetary'})
     # Percentile scores preserve ties; tied values can leave some scores unused.
     for col,asc,score in [('recency',False,'R'),('frequency',True,'F'),('monetary',True,'M')]:
         rfm[score]=(rfm[col].rank(method='average',pct=True,ascending=asc)*5).apply(lambda x: max(1,min(5,math.ceil(x))))
-    rfm['segment']='Regular / Other'
-    rfm.loc[rfm.R.le(2),'segment']='At Risk / Inactive'
-    rfm.loc[rfm.R.ge(4)&rfm.frequency.eq(1),'segment']='Recent One-time'
-    rfm.loc[rfm.R.ge(3)&rfm.frequency.ge(2),'segment']='Repeat Customers'
-    rfm.loc[rfm.R.ge(4)&rfm.frequency.ge(2)&rfm.M.ge(4),'segment']='Champions'
+    rfm['segment']='Thông thường / Khác'
+    rfm.loc[rfm.R.le(2),'segment']='Có nguy cơ rời bỏ / Không hoạt động'
+    rfm.loc[rfm.R.ge(4)&rfm.frequency.eq(1),'segment']='Mới mua một lần'
+    rfm.loc[rfm.R.ge(3)&rfm.frequency.ge(2),'segment']='Khách hàng mua lại'
+    rfm.loc[rfm.R.ge(4)&rfm.frequency.ge(2)&rfm.M.ge(4),'segment']='Khách hàng giá trị cao'
     latest=orders.sort_values(['order_purchase_timestamp','order_id']).drop_duplicates('customer_unique_id',keep='last')[['customer_unique_id','customer_state']]
     rfm=rfm.merge(latest,on='customer_unique_id',how='left',validate='one_to_one')
     rfm=rfm[rfm.customer_state.isin(selected)]
-    st.caption(f'Reference date: {ref.date()}')
+    st.caption(f'Ngày tham chiếu: {ref.date()}')
     summary=rfm.groupby('segment',as_index=False).agg(customers=('customer_unique_id','count'),revenue=('monetary','sum'),avg_recency=('recency','mean'),avg_frequency=('frequency','mean'))
     l,r=st.columns(2)
-    with l: chart(px.bar(summary,x='segment',y='customers',title='Customers by segment'))
-    with r: chart(px.bar(summary,x='segment',y='revenue',title='Revenue by segment'))
-    st.dataframe(summary,hide_index=True,use_container_width=True)
-    st.write('Suggested actions: reward Champions, encourage Recent One-time customers to buy again, and test win-back campaigns for At Risk customers. Segments are heuristic, not predicted churn.')
+    with l: chart(px.bar(summary,x='segment',y='customers',labels=LABELS,title='Số khách hàng theo phân khúc'))
+    with r: chart(px.bar(summary,x='segment',y='revenue',labels=LABELS,title='Doanh thu theo phân khúc'))
+    st.dataframe(summary.rename(columns=LABELS),hide_index=True,use_container_width=True)
+    st.write('Đề xuất: ưu đãi khách hàng giá trị cao, khuyến khích khách hàng mới mua lại và thử nghiệm chiến dịch tái kích hoạt nhóm có nguy cơ rời bỏ. Phân khúc dựa trên quy tắc, không phải dự báo rời bỏ.')
     download(rfm,'rfm_segments')
 
 else:
-    st.header('Delivery & Customer Satisfaction')
+    st.header('Giao hàng và mức độ hài lòng')
     valid=df[df.is_late.isin([0,1])].copy()
-    for c,(label,value) in zip(st.columns(4), [('Late delivery rate',pct(valid.is_late.mean())),('Avg delivery days',avg(df.delivery_days.mean())),('Avg review score',avg(df.review_score.mean())),('Orders with known delivery status',f'{len(valid):,}')]): c.metric(label,value)
-    valid['delivery_status']=valid.is_late.map({0:'On time',1:'Late'})
+    for c,(label,value) in zip(st.columns(4), [('Tỷ lệ giao trễ',pct(valid.is_late.mean())),('Số ngày giao trung bình',avg(df.delivery_days.mean())),('Điểm đánh giá trung bình',avg(df.review_score.mean())),('Đơn hàng xác định được tình trạng giao',f'{len(valid):,}')]): c.metric(label,value)
+    valid['delivery_status']=valid.is_late.map({0:'Đúng hạn',1:'Trễ hạn'})
     summary=valid.groupby('delivery_status',as_index=False).agg(orders=('order_id','count'),avg_review=('review_score','mean'),reviewed_orders=('review_score','count'))
     l,r=st.columns(2)
-    with l: chart(px.bar(summary,x='delivery_status',y='orders',title='Delivery status'))
-    with r: chart(px.bar(summary,x='delivery_status',y='avg_review',title='Review score by delivery status',range_y=[0,5]))
+    with l: chart(px.bar(summary,x='delivery_status',y='orders',labels=LABELS,title='Tình trạng giao hàng'))
+    with r: chart(px.bar(summary,x='delivery_status',y='avg_review',labels=LABELS,title='Điểm đánh giá theo tình trạng giao hàng',range_y=[0,5]))
     trend=valid.groupby('month',as_index=False).is_late.mean()
-    chart(px.line(trend,x='month',y='is_late',markers=True,title='Monthly late delivery rate'))
-    st.dataframe(summary,use_container_width=True,hide_index=True)
-    st.write('Compare review scores for late and on-time orders. An observed difference is an association, not proof of causation. Missing delivery or review information is excluded from the corresponding metric.')
+    chart(px.line(trend,x='month',y='is_late',markers=True,labels=LABELS,title='Tỷ lệ giao trễ theo tháng'))
+    st.dataframe(summary.rename(columns=LABELS),use_container_width=True,hide_index=True)
+    st.write('So sánh điểm đánh giá giữa đơn giao trễ và đúng hạn. Chênh lệch quan sát được thể hiện mối liên hệ, không chứng minh quan hệ nhân quả. Dữ liệu thiếu được loại khỏi chỉ số tương ứng.')
     download(summary,'delivery_performance')
 
 st.divider()
-st.caption('Academic project | Olist public dataset (2016–2018) | Results are historical, not current market estimates.')
+st.caption('Đồ án học thuật | Dữ liệu công khai Olist (2016–2018) | Kết quả lịch sử, không phải ước tính thị trường hiện tại.')
