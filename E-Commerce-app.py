@@ -59,12 +59,7 @@ def chart(fig):
 
     st.plotly_chart(
         fig,
-        use_container_width=True,
-        theme=None,
-        config={
-            "displaylogo": False,
-            "responsive": True
-        }
+        use_container_width=True
     )
 def download(df, name):
     st.download_button('Tải xuống '+{'monthly_sales':'doanh thu tháng','category_performance':'hiệu quả sản phẩm','customer_metrics':'chỉ số khách hàng','rfm_segments':'phân khúc RFM','delivery_performance':'hiệu quả giao hàng'}.get(name,name), df.rename(columns=LABELS).to_csv(index=False).encode('utf-8-sig'), name+'.csv', 'text/csv', key=name)
