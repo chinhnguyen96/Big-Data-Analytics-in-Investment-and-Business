@@ -51,8 +51,21 @@ def avg(x): return 'Không có dữ liệu' if pd.isna(x) else f'{x:.2f}'
 LABELS = {'month': 'Tháng', 'revenue': 'Doanh thu (BRL)', 'orders': 'Số đơn hàng', 'customers': 'Số khách hàng', 'aov': 'Giá trị đơn trung bình (BRL)', 'customer_state': 'Bang', 'order_revenue': 'Doanh thu (BRL)', 'product_category_name_english': 'Nhóm sản phẩm', 'rank': 'Thứ hạng', 'cumulative_share': 'Tỷ trọng lũy kế', 'share': 'Tỷ trọng', 'items': 'Số sản phẩm', 'type': 'Loại khách hàng', 'segment': 'Phân khúc', 'avg_recency': 'Số ngày từ lần mua cuối (TB)', 'avg_frequency': 'Tần suất mua trung bình', 'delivery_status': 'Tình trạng giao hàng', 'avg_review': 'Điểm đánh giá trung bình', 'reviewed_orders': 'Số đơn có đánh giá', 'is_late': 'Tỷ lệ giao trễ', 'customer_unique_id': 'Mã khách hàng', 'last_purchase': 'Lần mua cuối', 'recency': 'Số ngày từ lần mua cuối', 'frequency': 'Tần suất mua', 'monetary': 'Tổng chi tiêu (BRL)'}
 
 def chart(fig):
-    fig.update_layout(template='plotly_white', margin=dict(l=15,r=15,t=45,b=15), legend_title_text='')
-    st.plotly_chart(fig, use_container_width=True)
+    fig.update_layout(
+        template='plotly_white',
+        margin=dict(l=15, r=15, t=45, b=15),
+        legend_title_text=''
+    )
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+        theme=None,
+        config={
+            "displaylogo": False,
+            "responsive": True
+        }
+    )
 def download(df, name):
     st.download_button('Tải xuống '+{'monthly_sales':'doanh thu tháng','category_performance':'hiệu quả sản phẩm','customer_metrics':'chỉ số khách hàng','rfm_segments':'phân khúc RFM','delivery_performance':'hiệu quả giao hàng'}.get(name,name), df.rename(columns=LABELS).to_csv(index=False).encode('utf-8-sig'), name+'.csv', 'text/csv', key=name)
 def customer_table(df):
