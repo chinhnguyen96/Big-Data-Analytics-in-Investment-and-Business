@@ -6,8 +6,25 @@ import plotly.express as px
 import streamlit as st
 
 st.set_page_config(page_title='Olist | E-Commerce Analytics', page_icon='📊', layout='wide')
+
 ROOT = Path(__file__).resolve().parent
-DATA = Path(os.getenv('OLIST_DATA_DIR', str(ROOT.parent / 'data' / 'processed')))
+
+# Automatically detect the data directory
+CANDIDATE_PATHS = [
+    ROOT / "data" / "processed",
+    ROOT.parent / "data" / "processed",
+    Path.cwd() / "data" / "processed"
+]
+
+DATA = next(
+    (
+        path for path in CANDIDATE_PATHS
+        if path.exists()
+    ),
+    ROOT / "data" / "processed"
+)
+
+DATA = Path(os.getenv("OLIST_DATA_DIR", str(DATA)))
 ORDER_COLS = ['order_id','customer_unique_id','customer_state','order_purchase_timestamp','order_status','order_revenue','delivery_days','is_late','review_score']
 ITEM_COLS = ['order_id','order_item_id','product_category_name_english','price']
 
