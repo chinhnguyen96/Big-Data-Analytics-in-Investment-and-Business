@@ -1,32 +1,107 @@
-from pathlib import Path
-import os
-import math
+# 1. Import libraries
+import streamlit as st
 import pandas as pd
 import plotly.express as px
-import streamlit as st
+import os
+from pathlib import Path
 
-st.set_page_config(page_title='Olist | E-Commerce Analytics', page_icon='📊', layout='wide')
+from data_pipeline import run_pipeline, RAW, PROCESSED
+
+# 2. Page configuration
+st.set_page_config(
+    page_title="Olist E-Commerce Analytics",
+    page_icon="📊",
+    layout="wide"
+)
+
+
+
+# ==========================================================
+# DATA CONFIGURATION
+# ==========================================================
 
 ROOT = Path(__file__).resolve().parent
 
-# Automatically detect the data directory
-CANDIDATE_PATHS = [
-    ROOT / "data" / "processed",
-    ROOT.parent / "data" / "processed",
-    Path.cwd() / "data" / "processed"
+DATA = Path(
+    os.getenv("OLIST_DATA_DIR", str(PROCESSED))
+).expanduser().resolve()
+
+DATA.mkdir(parents=True, exist_ok=True)
+
+# Required columns
+ORDER_COLS = [
+    "order_id",
+    "customer_unique_id",
+    "customer_state",
+    "order_purchase_timestamp",
+    "order_status",
+    "order_revenue",
+    "delivery_days",
+    "is_late",
+    "review_score"
 ]
 
-DATA = next(
-    (
-        path for path in CANDIDATE_PATHS
-        if path.exists()
-    ),
-    ROOT / "data" / "processed"
-)
+ITEM_COLS = [
+    "order_id",
+    "order_item_id",
+    "product_category_name_english",
+    "price"
+]
 
-DATA = Path(os.getenv("OLIST_DATA_DIR", str(DATA)))
-ORDER_COLS = ['order_id','customer_unique_id','customer_state','order_purchase_timestamp','order_status','order_revenue','delivery_days','is_late','review_score']
-ITEM_COLS = ['order_id','order_item_id','product_category_name_english','price']
+# ==========================================================
+# AUTOMATIC DATA PIPELINE
+# ==========================================================
+
+required_tables = [
+    "fact_orders",
+    "fact_order_items"
+]
+
+missing_tables = [
+    name for name in required_tables
+    if not (DATA / f"{name}.parquet").exists()
+    and not (DATA / f"{name}.csv").exists()
+]
+
+if missing_tables:
+
+    st.info("Initializing Olist PySpark Data Pipeline...")
+
+    try:
+        with st.spinner(
+            "Processing Olist dataset using PySpark..."
+        ):
+
+            run_pipeline(
+                force=False,
+                raw_dir=RAW,
+                output_dir=DATA
+            )
+
+        # Validate pipeline outputs
+        remaining_tables = [
+            name for name in required_tables
+            if not (DATA / f"{name}.parquet").exists()
+            and not (DATA / f"{name}.csv").exists()
+        ]
+
+        if remaining_tables:
+            raise FileNotFoundError(
+                f"Missing output tables: {remaining_tables}"
+            )
+
+        st.success(
+            "Data pipeline completed successfully!"
+        )
+
+    except Exception as e:
+
+        st.error(f"Data Pipeline Error: {e}")
+
+        st.write("Raw directory:", str(RAW))
+        st.write("Output directory:", str(DATA))
+
+        st.stop()
 
 @st.cache_data
 def load_data(path):
