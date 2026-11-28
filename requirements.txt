@@ -1,4 +1,6 @@
-streamlit>=1.35,<2
-pandas>=2.0,<3
-plotly>=5.20,<7
-pyarrow>=14
+
+streamlit
+pandas
+plotly
+pyarrow
+pyspark==3.5.3
