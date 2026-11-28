@@ -35,7 +35,17 @@ def load_data(path):
     if not o.is_late.dropna().isin([0,1]).all(): raise ValueError('is_late phải là 0, 1 hoặc giá trị rỗng')
     return o, i
 
-def money(x): return f'R$ {x:,.2f}'
+def money(x):
+    return 'R$ ' + f'{x:,.2f}'.translate(str.maketrans(',.', '.,'))
+
+def money_short(x):
+    if abs(x) >= 1_000_000_000:
+        return f'{x / 1_000_000_000:.2f}'.replace('.', ',') + ' tỷ'
+    if abs(x) >= 1_000_000:
+        return f'{x / 1_000_000:.2f}'.replace('.', ',') + ' triệu'
+    if abs(x) >= 1_000:
+        return f'{x / 1_000:.2f}'.replace('.', ',') + ' nghìn'
+    return money(x)
 def pct(x): return 'Không có dữ liệu' if pd.isna(x) else f'{100*x:.2f}%'
 def avg(x): return 'Không có dữ liệu' if pd.isna(x) else f'{x:.2f}'
 LABELS = {'month': 'Tháng', 'revenue': 'Doanh thu (BRL)', 'orders': 'Số đơn hàng', 'customers': 'Số khách hàng', 'aov': 'Giá trị đơn trung bình (BRL)', 'customer_state': 'Bang', 'order_revenue': 'Doanh thu (BRL)', 'product_category_name_english': 'Nhóm sản phẩm', 'rank': 'Thứ hạng', 'cumulative_share': 'Tỷ trọng lũy kế', 'share': 'Tỷ trọng', 'items': 'Số sản phẩm', 'type': 'Loại khách hàng', 'segment': 'Phân khúc', 'avg_recency': 'Số ngày từ lần mua cuối (TB)', 'avg_frequency': 'Tần suất mua trung bình', 'delivery_status': 'Tình trạng giao hàng', 'avg_review': 'Điểm đánh giá trung bình', 'reviewed_orders': 'Số đơn có đánh giá', 'is_late': 'Tỷ lệ giao trễ', 'customer_unique_id': 'Mã khách hàng', 'last_purchase': 'Lần mua cuối', 'recency': 'Số ngày từ lần mua cuối', 'frequency': 'Tần suất mua', 'monetary': 'Tổng chi tiêu (BRL)'}
@@ -79,7 +89,12 @@ revenue = df.order_revenue.sum()
 
 if page == 'Tổng quan kinh doanh':
     st.header('Tổng quan kinh doanh')
-    for c,(label,value) in zip(st.columns(5), [('Doanh thu',money(revenue)),('Đơn hàng',f'{len(df):,}'),('Khách hàng',f'{len(customers):,}'),('Giá trị đơn trung bình',money(revenue/len(df))),('Tỷ lệ mua lại',pct(repeat))]): c.metric(label,value)
+    kpi = st.columns([1.5, 1, 1, 1.3, 1])
+    kpi[0].metric('Doanh thu (BRL)', money_short(revenue), help=f'Doanh thu đầy đủ: {money(revenue)}')
+    kpi[1].metric('Đơn hàng', f'{len(df):,}')
+    kpi[2].metric('Khách hàng', f'{len(customers):,}')
+    kpi[3].metric('Giá trị đơn trung bình', money(revenue / len(df)))
+    kpi[4].metric('Tỷ lệ mua lại', pct(repeat))
     chart(px.line(monthly,x='month',y='revenue',markers=True,labels=LABELS,title='Doanh thu theo tháng'))
     l,r=st.columns(2)
     with l: chart(px.bar(monthly,x='month',y='orders',labels=LABELS,title='Số đơn hàng theo tháng'))
